@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  authenticateUser,
+  authenticateUserDetailed,
   getSessionCookieOptions,
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -21,14 +21,33 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const session = authenticateUser(username, password);
-    if (!session) {
+    const result = authenticateUserDetailed(username, password);
+    if (!result.session) {
+      if (result.error === 'missing_session_secret') {
+        return NextResponse.json(
+          {
+            error:
+              'Vercel-Konfiguration fehlt: SESSION_SECRET ist nicht gesetzt (oder kürzer als 16 Zeichen). Bitte in Vercel eintragen und Redeploy ausführen.',
+          },
+          { status: 500 }
+        );
+      }
+      if (result.error === 'missing_account_password') {
+        return NextResponse.json(
+          {
+            error:
+              'Für diesen Benutzer ist in Vercel noch kein Passwort gesetzt (PAPA_PASSWORD bzw. SOHN_PASSWORD). Bitte speichern und Redeploy ausführen.',
+          },
+          { status: 500 }
+        );
+      }
       return NextResponse.json(
-        { error: 'Anmeldung fehlgeschlagen. Zugangsdaten prüfen.' },
+        { error: 'Anmeldung fehlgeschlagen. Benutzername oder Passwort stimmt nicht.' },
         { status: 401 }
       );
     }
 
+    const session = result.session;
     const token = signSessionToken(session);
     const res = NextResponse.json(
       { user: { userId: session.userId, role: session.role, displayName: session.displayName } },

@@ -26,6 +26,14 @@ function getSessionSecret(): string {
   return secret;
 }
 
+function pickSecret(hashEnv?: string, plainEnv?: string): string {
+  const cleanHash = (hashEnv || '').trim();
+  if (cleanHash.startsWith('scrypt:') && cleanHash.split(':').length === 3) {
+    return cleanHash;
+  }
+  return (plainEnv || '').trim();
+}
+
 export function getAuthorizedAccounts(): Array<{
   userId: ProfileId;
   username: string;
@@ -38,8 +46,8 @@ export function getAuthorizedAccounts(): Array<{
   const papaUsername = (process.env.PAPA_USERNAME || 'papa').trim().toLowerCase();
   const sohnUsername = (process.env.SOHN_USERNAME || 'sohn').trim().toLowerCase();
 
-  const papaSecret = process.env.PAPA_PASSWORD_HASH || process.env.PAPA_PASSWORD || '';
-  const sohnSecret = process.env.SOHN_PASSWORD_HASH || process.env.SOHN_PASSWORD || '';
+  const papaSecret = pickSecret(process.env.PAPA_PASSWORD_HASH, process.env.PAPA_PASSWORD);
+  const sohnSecret = pickSecret(process.env.SOHN_PASSWORD_HASH, process.env.SOHN_PASSWORD);
 
   return [
     {
@@ -59,19 +67,39 @@ export function getAuthorizedAccounts(): Array<{
   ];
 }
 
-export function authenticateUser(username: string, password: string): SessionUser | null {
+export type AuthFailureReason =
+  | 'missing_session_secret'
+  | 'missing_account_password'
+  | 'invalid_credentials';
+
+export function authenticateUserDetailed(
+  username: string,
+  password: string
+): { session: SessionUser; error?: undefined } | { session: null; error: AuthFailureReason } {
+  if (process.env.NODE_ENV === 'production') {
+    const s = process.env.SESSION_SECRET || '';
+    if (s.length < 16) {
+      return { session: null, error: 'missing_session_secret' };
+    }
+  }
+
   const normalized = username.trim().toLowerCase();
   const accounts = getAuthorizedAccounts();
   const account = accounts.find((a) => a.username === normalized);
-  if (!account || !account.secret) return null;
+  if (!account) return { session: null, error: 'invalid_credentials' };
+  if (!account.secret) return { session: null, error: 'missing_account_password' };
 
-  if (!verifySecret(password, account.secret)) return null;
+  if (!verifySecret(password.trim(), account.secret)) {
+    return { session: null, error: 'invalid_credentials' };
+  }
 
   return {
-    userId: account.userId,
-    role: account.role,
-    displayName: account.displayName,
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    session: {
+      userId: account.userId,
+      role: account.role,
+      displayName: account.displayName,
+      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    },
   };
 }
 
